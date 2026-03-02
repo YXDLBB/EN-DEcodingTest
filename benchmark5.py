@@ -12,8 +12,8 @@ if platform.system() == "Windows":
 INPUT_VIDEO = "test_source3.y4m"
 OUTPUT_DIR = "benchmark_videos" 
 
-ENABLE_VMAF = False     # 如果想画 RD 曲线，建议强烈开启此项 (需忍受极长测试时间)
-COOLDOWN_SECONDS = 5    # 防降频冷却
+ENABLE_VMAF = True     # 如果想画 RD 曲线，建议强烈开启此项 (需忍受极长测试时间)
+COOLDOWN_SECONDS = 0    # 防降频冷却
 
 # 🌟 核心升级：增加 quality_levels (CRF/CQ/QP) 数组
 # 注意：为了防止组合爆炸，这里只选了极具代表性的 3 个预设 和 4 个质量档位
@@ -95,16 +95,20 @@ ENCODER_BASE_CONFIGS = [
     # --- AMD AMF 测试组 ---
     {
         "prefix": "AMF_H264", "vcodec": "h264_amf",
-        "presets": ["speed", "balanced", "quality"], "preset_arg": "-preset",
-        "quality_levels": [18, 23, 28, 32], 
-        "quality_arg": ["-rc", "cqp", "-qp"], # AMF 的恒定量化参数写法
+        "presets": ["speed", "balanced", "quality"], "preset_arg": "-quality",
+        "quality_levels": [18, 23, 28, 32], "quality_arg": ["amf_cqp"], 
         "extra_args": []
     },
     {
         "prefix": "AMF_HEVC", "vcodec": "hevc_amf",
-        "presets": ["speed", "balanced", "quality"], "preset_arg": "-preset",
-        "quality_levels": [20, 25, 30, 35], 
-        "quality_arg": ["-rc", "cqp", "-qp"],
+        "presets": ["speed", "balanced", "quality"], "preset_arg": "-quality",
+        "quality_levels": [20, 25, 30, 35], "quality_arg": ["amf_cqp"],
+        "extra_args": []
+    },
+    {
+        "prefix": "AMF_AV1", "vcodec": "av1_amf",
+        "presets": ["speed", "balanced", "quality"], "preset_arg": "-quality",
+        "quality_levels": [22, 28, 34, 40], "quality_arg": ["amf_cqp"],
         "extra_args": []
     }
 ]
@@ -116,8 +120,13 @@ for cfg in ENCODER_BASE_CONFIGS:
         for q in cfg["quality_levels"]:
             preset_arg = cfg.get("preset_arg", "-preset")
             
-            # 将质量参数拼起来 (例如 ["-crf", "23"] 或 ["-rc", "cqp", "-qp", "25"])
-            q_args = cfg["quality_arg"] + [str(q)]
+            # 🌟 核心修改：针对 AMF 的特殊语法进行展开
+            if cfg["quality_arg"] == ["amf_cqp"]:
+                # AMF 必须明确指定 I, P, B 帧的 QP
+                q_args = ["-rc", "cqp", "-qp_i", str(q), "-qp_p", str(q), "-qp_b", str(q)]
+            else:
+                # 其他编码器保持原样拼接 (如 -crf 23, -cq 25)
+                q_args = cfg["quality_arg"] + [str(q)]
             
             ENCODE_MATRIX.append({
                 "name": f"{cfg['prefix']}_{preset}_q{q}",
@@ -130,10 +139,22 @@ for cfg in ENCODER_BASE_CONFIGS:
             })
 
 DECODE_HW_MATRIX = [
+    # --- 纯软解 ---
     {"name": "CPU_Native", "hwaccel": None},
-    {"name": "NVIDIA_CUDA", "hwaccel": "cuda"},     # N卡原生解码 API
-    {"name": "Intel_QSV", "hwaccel": "qsv"},        # Intel 原生解码 API
-    {"name": "DirectX_D3D11VA", "hwaccel": "d3d11va"}, # Windows 通用硬解 API (A卡主力，N/I卡也兼容)
+
+    # --- Windows 通用图形 API (AMD / Intel / NVIDIA 均可尝试) ---
+    {"name": "D3D11VA", "hwaccel": "d3d11va"}, # 目前最稳、兼容性最好的 Windows 硬解 API
+    {"name": "D3D12VA", "hwaccel": "d3d12va"}, # 微软力推的新一代底层 API，CPU 调度开销更低
+    {"name": "DXVA2",   "hwaccel": "dxva2"},   # 经典的 Windows 硬解老旧 API，作为对照组
+    {"name": "Vulkan",  "hwaccel": "vulkan"},  # 跨平台现代 API，近期 FFmpeg 重点优化的解码路径
+
+    # --- 各厂商专属原生 API ---
+    {"name": "NVIDIA_CUDA", "hwaccel": "cuda"}, # NVIDIA 显卡专属 CUDA 通道
+    {"name": "Intel_QSV",   "hwaccel": "qsv"},  # Intel 显卡专属 Quick Sync 通道
+
+    # --- 其他操作系统专属 (方便这份脚本在其他电脑上跨平台运行) ---
+    {"name": "Linux_VAAPI", "hwaccel": "vaapi"},           # Linux 系统的标准开源硬解 (AMD/Intel)
+    {"name": "Mac_VToolbox", "hwaccel": "videotoolbox"},   # 苹果 Mac / M 系列芯片原生硬解
 ]
 
 # ================= 2. 系统信息收集 =================
