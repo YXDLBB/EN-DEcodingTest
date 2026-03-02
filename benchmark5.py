@@ -7,9 +7,24 @@ import platform
 if platform.system() == "Windows":
     import winreg
 
+# ================= 0. 运行模式选择 =================
+print("="*60)
+print("  🎬 视频编解码多维度基准测试套件")
+print("="*60)
+print("  请选择测试模式：")
+print("  [1] 精简模式 (极速验证：仅测 1个默认预设 x 1个默认质量)")
+print("  [2] 进阶模式 (标准评测：测试 3个常用预设 x 4个常用质量)")
+print("  [3] 全量模式 (极限压榨：测试 全部预设 x 全部质量，耗时极长)")
+print("="*60)
+
+mode_choice = input("👉 请输入模式编号 [默认 1]: ").strip()
+if mode_choice not in ["1", "2", "3"]:
+    mode_choice = "1"
+    print("   自动选择: [1] 精简模式\n")
+
 # ================= 1. 配置区域 =================
 
-INPUT_VIDEO = "test_source3.y4m"
+INPUT_VIDEO = "test_source.y4m"
 OUTPUT_DIR = "benchmark_videos" 
 
 ENABLE_VMAF = True     # 如果想画 RD 曲线，建议强烈开启此项 (需忍受极长测试时间)
@@ -20,118 +35,138 @@ COOLDOWN_SECONDS = 0    # 防降频冷却
 ENCODER_BASE_CONFIGS = [
     # --- CPU 测试组 ---
     {
-        "prefix": "CPU_H264", "vcodec": "libx264",
-        "presets": ["fast", "medium", "slow"], "preset_arg": "-preset",
-        "quality_levels": [18, 23, 28, 32], "quality_arg": ["-crf"],
-        "extra_args": []
+        "prefix": "CPU_H264", "vcodec": "libx264", "preset_arg": "-preset", "quality_arg": ["-crf"], "extra_args": [],
+        "full_presets": ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow"],
+        "m1_presets": ["medium"], "m2_presets": ["fast", "medium", "slow"],
+        "m1_qualities": [23], "m2_qualities": [18, 23, 28, 32]
     },
     {
-        "prefix": "CPU_HEVC", "vcodec": "libx265",
-        "presets": ["fast", "medium", "slow"], "preset_arg": "-preset",
-        "quality_levels": [20, 25, 30, 35], "quality_arg": ["-crf"],
-        "extra_args": []
+        "prefix": "CPU_HEVC", "vcodec": "libx265", "preset_arg": "-preset", "quality_arg": ["-crf"], "extra_args": [],
+        "full_presets": ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow"],
+        "m1_presets": ["medium"], "m2_presets": ["fast", "medium", "slow"],
+        "m1_qualities": [25], "m2_qualities": [20, 25, 30, 35]
     },
     {
-        "prefix": "CPU_AV1", "vcodec": "libsvtav1",
-        "presets": ["8", "6", "4"], "preset_arg": "-preset",
-        "quality_levels": [22, 28, 34, 40], "quality_arg": ["-crf"],
-        "extra_args": []
+        "prefix": "CPU_AV1", "vcodec": "libsvtav1", "preset_arg": "-preset", "quality_arg": ["-crf"], "extra_args": [],
+        "full_presets": [str(i) for i in range(13, -1, -1)], # 动态生成 "13" 到 "0" 的全部 AV1 预设
+        "m1_presets": ["8"], "m2_presets": ["10", "8", "6"],
+        "m1_qualities": [28], "m2_qualities": [22, 28, 34, 40]
     },
     {
-        "prefix": "CPU_VVC", "vcodec": "libvvenc",
-        # H.266 极度吃CPU，建议只跑 faster 和 fast，跑 medium 可能会让你等到崩溃
-        "presets": ["faster", "fast", "medium"], "preset_arg": "-preset",
-        # vvenc 通常使用 -qp 控制恒定质量，值越小画质越好，体积越大 (常用 22~37)
-        "quality_levels": [22, 27, 32, 37], "quality_arg": ["-qp"],
-        "extra_args": []
+        "prefix": "CPU_VVC", "vcodec": "libvvenc", "preset_arg": "-preset", "quality_arg": ["-qp"], "extra_args": [],
+        "full_presets": ["faster", "fast", "medium", "slow", "slower"], 
+        "m1_presets": ["fast"], "m2_presets": ["faster", "fast", "medium"],
+        "m1_qualities": [27], "m2_qualities": [22, 27, 32, 37]
+    },
+    {
+        "prefix": "CPU_VP9", "vcodec": "libvpx-vp9", "preset_arg": "-cpu-used", "quality_arg": ["-crf"], "extra_args": ["-b:v", "0"], 
+        "full_presets": ["5", "4", "3", "2", "1", "0"], # 5最快，0极度慢
+        "m1_presets": ["3"], "m2_presets": ["4", "2", "1"],
+        "m1_qualities": [28], "m2_qualities": [22, 28, 34, 40]
     },
     
     # --- NVIDIA (NVENC) 测试组 ---
     {
-        "prefix": "NV_H264", "vcodec": "h264_nvenc", 
-        "presets": ["p1", "p2", "p3", "p4", "p5", "p6", "p7"], "preset_arg": "-preset",
-        "quality_levels": [18, 23, 28, 32], "quality_arg": ["-rc", "vbr", "-b:v", "0", "-cq"],
-        "extra_args": []
+        "prefix": "NV_H264", "vcodec": "h264_nvenc", "preset_arg": "-preset", "quality_arg": ["-cq"], "extra_args": ["-rc", "vbr"],
+        "full_presets": ["p1", "p2", "p3", "p4", "p5", "p6", "p7"],
+        "m1_presets": ["p4"], "m2_presets": ["p2", "p4", "p6"],
+        "m1_qualities": [23], "m2_qualities": [18, 23, 28, 32]
     },
     {
-        "prefix": "NV_HEVC", "vcodec": "hevc_nvenc", 
-        "presets": ["p1", "p2", "p3", "p4", "p5", "p6", "p7"], "preset_arg": "-preset",
-        "quality_levels": [20, 25, 30, 35], "quality_arg": ["-rc", "vbr", "-b:v", "0", "-cq"],
-        "extra_args": []
+        "prefix": "NV_HEVC", "vcodec": "hevc_nvenc", "preset_arg": "-preset", "quality_arg": ["-cq"], "extra_args": ["-rc", "vbr"],
+        "full_presets": ["p1", "p2", "p3", "p4", "p5", "p6", "p7"],
+        "m1_presets": ["p4"], "m2_presets": ["p2", "p4", "p6"],
+        "m1_qualities": [25], "m2_qualities": [20, 25, 30, 35]
     },
     {
-        "prefix": "NV_AV1",  "vcodec": "av1_nvenc",  
-        "presets": ["p1", "p2", "p3", "p4", "p5", "p6", "p7"], "preset_arg": "-preset",
-        "quality_levels": [22, 28, 34, 40], "quality_arg": ["-rc", "vbr", "-b:v", "0", "-cq"],
-        "extra_args": []
+        "prefix": "NV_AV1", "vcodec": "av1_nvenc", "preset_arg": "-preset", "quality_arg": ["-cq"], "extra_args": ["-rc", "vbr"],
+        "full_presets": ["p1", "p2", "p3", "p4", "p5", "p6", "p7"],
+        "m1_presets": ["p4"], "m2_presets": ["p2", "p4", "p6"],
+        "m1_qualities": [28], "m2_qualities": [22, 28, 34, 40]
     },
 
     # --- Intel (QSV) 测试组 ---
     {
-        "prefix": "QSV_H264", "vcodec": "h264_qsv",  
-        "presets": ["veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow"], "preset_arg": "-preset",
-        "quality_levels": [18, 23, 28, 32], "quality_arg": ["-global_quality"],
-        "extra_args": []
+        "prefix": "QSV_H264", "vcodec": "h264_qsv", "preset_arg": "-preset", "quality_arg": ["-global_quality"], "extra_args": [],
+        "full_presets": ["veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow"],
+        "m1_presets": ["medium"], "m2_presets": ["fast", "medium", "slow"],
+        "m1_qualities": [23], "m2_qualities": [18, 23, 28, 32]
     },
     {
-        "prefix": "QSV_HEVC", "vcodec": "hevc_qsv",  
-        "presets": ["veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow"], "preset_arg": "-preset",
-        "quality_levels": [20, 25, 30, 35], "quality_arg": ["-global_quality"],
-        "extra_args": []
+        "prefix": "QSV_HEVC", "vcodec": "hevc_qsv", "preset_arg": "-preset", "quality_arg": ["-global_quality"], "extra_args": [],
+        "full_presets": ["veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow"],
+        "m1_presets": ["medium"], "m2_presets": ["fast", "medium", "slow"],
+        "m1_qualities": [25], "m2_qualities": [20, 25, 30, 35]
     },
     {
-        "prefix": "QSV_AV1",  "vcodec": "av1_qsv",   
-        "presets": ["veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow"], "preset_arg": "-preset",
-        "quality_levels": [22, 28, 34, 40], "quality_arg": ["-global_quality"],
-        "extra_args": []
+        "prefix": "QSV_AV1", "vcodec": "av1_qsv", "preset_arg": "-preset", "quality_arg": ["-global_quality"], "extra_args": [],
+        "full_presets": ["veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow"],
+        "m1_presets": ["medium"], "m2_presets": ["fast", "medium", "slow"],
+        "m1_qualities": [28], "m2_qualities": [22, 28, 34, 40]
     },
     {
-        "prefix": "QSV_VP9",  "vcodec": "vp9_qsv",   
-        "presets": ["veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow"], "preset_arg": "-preset",
-        "quality_levels": [22, 28, 34, 40], "quality_arg": ["-global_quality"],
-        "extra_args": []
+        "prefix": "QSV_VP9", "vcodec": "vp9_qsv", "preset_arg": "-preset", "quality_arg": ["-global_quality"], "extra_args": [],
+        "full_presets": ["veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow"],
+        "m1_presets": ["medium"], "m2_presets": ["fast", "medium", "slow"],
+        "m1_qualities": [28], "m2_qualities": [22, 28, 34, 40]
     },
 
     # --- AMD AMF 测试组 ---
     {
-        "prefix": "AMF_H264", "vcodec": "h264_amf",
-        "presets": ["speed", "balanced", "quality"], "preset_arg": "-quality",
-        "quality_levels": [18, 23, 28, 32], "quality_arg": ["amf_cqp"], 
-        "extra_args": []
+        "prefix": "AMF_H264", "vcodec": "h264_amf", "preset_arg": "-quality", "extra_args": [],
+        "full_presets": ["speed", "balanced", "quality"],
+        "m1_presets": ["balanced"], "m2_presets": ["speed", "balanced", "quality"],
+        "m1_qualities": [23], "m2_qualities": [18, 23, 28, 32],
+        "quality_arg": ["amf_cqp"]
     },
     {
-        "prefix": "AMF_HEVC", "vcodec": "hevc_amf",
-        "presets": ["speed", "balanced", "quality"], "preset_arg": "-quality",
-        "quality_levels": [20, 25, 30, 35], "quality_arg": ["amf_cqp"],
-        "extra_args": []
+        "prefix": "AMF_HEVC", "vcodec": "hevc_amf", "preset_arg": "-quality", "extra_args": [],
+        "full_presets": ["speed", "balanced", "quality"],
+        "m1_presets": ["balanced"], "m2_presets": ["speed", "balanced", "quality"],
+        "m1_qualities": [25], "m2_qualities": [20, 25, 30, 35],
+        "quality_arg": ["amf_cqp"]
     },
     {
-        "prefix": "AMF_AV1", "vcodec": "av1_amf",
-        "presets": ["speed", "balanced", "quality"], "preset_arg": "-quality",
-        "quality_levels": [22, 28, 34, 40], "quality_arg": ["amf_cqp"],
-        "extra_args": []
+        "prefix": "AMF_AV1", "vcodec": "av1_amf","preset_arg" : "-quality","extra_args": [],
+        "full_presets": ["speed", "balanced", "quality"],
+        "m1_presets": ["balanced"], "m2_presets": ["speed", "balanced", "quality"],
+        "m1_qualities": [25], "m2_qualities": [20, 25, 30, 35],
+        "quality_arg": ["amf_cqp"]
     }
 ]
 
 # 动态生成 3D 测试矩阵 (Codec x Preset x Quality)
 ENCODE_MATRIX = []
 for cfg in ENCODER_BASE_CONFIGS:
-    for preset in cfg["presets"]:
-        for q in cfg["quality_levels"]:
-            preset_arg = cfg.get("preset_arg", "-preset")
-            
-            # 🌟 核心修改：针对 AMF 的特殊语法进行展开
+    # 1. 根据模式，选择要测试的预设 (Preset) 数组
+    if mode_choice == "1":
+        target_presets = cfg["m1_presets"]
+    elif mode_choice == "2":
+        target_presets = cfg["m2_presets"]
+    else:
+        target_presets = cfg["full_presets"]  # 全量模式：使用所有的预设
+
+    # 2. 根据模式，选择要测试的质量 (CRF/QP) 数组
+    if mode_choice == "1":
+        target_qualities = cfg["m1_qualities"]
+    elif mode_choice == "2":
+        target_qualities = cfg["m2_qualities"]
+    else:
+        target_qualities = list(range(52))    # 🌟 全量模式：暴力生成 0 到 51 的所有数值
+
+    # 3. 组装最终矩阵
+    for preset in target_presets:
+        for q in target_qualities:
+            # 兼容 AMD AMF 必须分别指定 I/P/B 帧 QP 的特殊情况
             if cfg["quality_arg"] == ["amf_cqp"]:
-                # AMF 必须明确指定 I, P, B 帧的 QP
                 q_args = ["-rc", "cqp", "-qp_i", str(q), "-qp_p", str(q), "-qp_b", str(q)]
             else:
-                # 其他编码器保持原样拼接 (如 -crf 23, -cq 25)
                 q_args = cfg["quality_arg"] + [str(q)]
-            
+                
             ENCODE_MATRIX.append({
                 "name": f"{cfg['prefix']}_{preset}_q{q}",
                 "vcodec": cfg["vcodec"],
-                "preset_arg": preset_arg,
+                "preset_arg": cfg["preset_arg"],
                 "preset": preset,
                 "q_args": q_args,
                 "q_val": q,
@@ -229,7 +264,10 @@ def test_encoding_and_vmaf(input_file, total_frames):
         
         vmaf_score = "N/A"
         if ENABLE_VMAF:
-            cmd_vmaf = ["ffmpeg", "-i", output_file, "-i", input_file, "-filter_complex", f"[0:v][1:v]libvmaf=log_path={vmaf_log_file}:log_fmt=json", "-f", "null", "-"]
+            vmaf_log_fixed = vmaf_log_file.replace("\\", "/")
+            if ":" in vmaf_log_fixed:
+                vmaf_log_fixed = vmaf_log_fixed.replace(":", "\\:")
+            cmd_vmaf = ["ffmpeg", "-i", output_file, "-i", input_file, "-filter_complex", f"[0:v][1:v]libvmaf=log_path={vmaf_log_fixed}:log_fmt=json", "-f", "null", "-"]
             subprocess.run(cmd_vmaf, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             if os.path.exists(vmaf_log_file):
                 with open(vmaf_log_file, 'r') as f:
